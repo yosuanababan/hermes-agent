@@ -1,0 +1,54 @@
+name: proof-159572
+on:
+  push:
+    branches: ['proof/159572-ab']
+permissions:
+  contents: read
+jobs:
+  ab:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Base side runs main's code
+        if: matrix.side == 'base'
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          base=$(git merge-base HEAD origin/main)
+          git show "$base:hermes_cli/gateway.py" > hermes_cli/gateway.py
+          rm -f hermes_cli/gateway_windows_unelevated.py
+          git status --short
+      - name: Set up locked Python
+        id: pm
+        uses: ./.github/actions/setup-pm
+        timeout-minutes: 20
+        with:
+          extras: '[]'
+      - name: Drive
+        shell: powershell
+        timeout-minutes: 20
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          PYTHONUTF8: '1'
+        run: |
+          $empty = Join-Path $env:RUNNER_TEMP 'empty.txt'
+          Set-Content -Path $empty -Value '' -NoNewline
+          $p = Start-Process -FilePath "${{ steps.pm.outputs.python-path }}" -ArgumentList @('proof159572/driver.py', '${{ matrix.side }}') -RedirectStandardOutput "$env:RUNNER_TEMP\driver.log" -RedirectStandardError "$env:RUNNER_TEMP\driver.err" -RedirectStandardInput $empty -NoNewWindow -PassThru; $p.WaitForExit()
+          "driver exit=$($p.ExitCode)"
+          Get-Content "$env:RUNNER_TEMP\driver.log" | Select-String -Pattern '^(RESULT|MACHINE|SHELL|PRINCIPAL|install|===)' | ForEach-Object { $_.Line.Substring(0, [Math]::Min(3000, $_.Line.Length)) }
+          Get-Content "$env:RUNNER_TEMP\driver.err" -Tail 40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.side }}
+          path: |
+            ${{ runner.temp }}/driver.log
+            ${{ runner.temp }}/proof159572
+            ${{ env.HERMES_HOME }}/logs
